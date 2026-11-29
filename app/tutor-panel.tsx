@@ -10,6 +10,7 @@ import { fetchTopicNote } from "../lib/topic-note-client";
 import SocraticGraph from "./socratic-graph";
 import QuizPanel from "./quiz-panel";
 import ErrorToast from "./error-toast";
+import { generateHybridNote, isHybridConfigured, type HybridSource } from "../lib/firebase-hybrid";
 
 const MAX_QUESTION_LENGTH = 500;
 
@@ -47,7 +48,7 @@ const TutorPanel = forwardRef<TutorPanelHandle, {
   onClose: () => void;
   onRetryLeave?: () => void;
   onDiscardLeave?: () => void;
-  onNoteSaved?: (topicId: string) => void;
+  onNoteSaved?: (topicId: string, source?: HybridSource | "SERVER") => void;
   onProgress?: (level: Level, completed: boolean) => void;
 }>(function TutorPanel({
   topicId,
@@ -69,10 +70,12 @@ const TutorPanel = forwardRef<TutorPanelHandle, {
   const [saveError, setSaveError] = useState("");
   const [savedNote, setSavedNote] = useState<SavedTopicNote | null>(null);
   const [noteError, setNoteError] = useState("");
+  const [noteLoaded, setNoteLoaded] = useState(false);
   const [quizCoverage, setQuizCoverage] = useState<SocraticPayload["quiz_coverage"]>();
   const endRef = useRef<HTMLDivElement>(null);
   const noticeRef = useRef<HTMLDetailsElement>(null);
   const savingRef = useRef(false);
+  const hybridGeneratingRef = useRef(false);
   const levelRef = useRef(level);
   levelRef.current = level;
   const savedHistoryRef = useRef("");
@@ -102,6 +105,7 @@ const TutorPanel = forwardRef<TutorPanelHandle, {
     try {
       const note = await fetchTopicNote(id);
       setSavedNote((current) => current && (!note || current.revision > note.revision) ? current : note);
+      setNoteLoaded(true);
       if (note) onNoteSaved?.(id);
     } catch (error) {
       setNoteError(error instanceof Error ? error.message : "Could not load your topic note.");
@@ -119,7 +123,21 @@ const TutorPanel = forwardRef<TutorPanelHandle, {
       setSavingNote(true);
       setSaveError("");
       try {
-        const body = JSON.stringify({ topicId, history });
+        let draft: { note: Awaited<ReturnType<typeof generateHybridNote>>["note"]; revision: number | null } | undefined;
+        let source: HybridSource | "SERVER" = "SERVER";
+        if (topic && noteLoaded && isHybridConfigured()) {
+          hybridGeneratingRef.current = true;
+          try {
+            const result = await generateHybridNote(topic, history, savedNote);
+            draft = { note: result.note, revision: savedNote?.revision ?? null };
+            source = result.source;
+          } catch {
+            console.warn("Hybrid note generation failed; using server generation.");
+          } finally {
+            hybridGeneratingRef.current = false;
+          }
+        }
+        const body = JSON.stringify({ topicId, history, ...(draft ? { draft } : {}) });
         const response = await fetch("/api/tutor/summary", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -131,7 +149,7 @@ const TutorPanel = forwardRef<TutorPanelHandle, {
         const note = savedTopicNoteSchema.safeParse(data?.note);
         if (!note.success) throw new Error("The saved topic note could not be displayed. Please try again.");
         setSavedNote(note.data);
-        onNoteSaved?.(topicId);
+        onNoteSaved?.(topicId, source);
         savedHistoryRef.current = JSON.stringify(history);
         return true;
       } catch (error) {
@@ -142,11 +160,11 @@ const TutorPanel = forwardRef<TutorPanelHandle, {
         setSavingNote(false);
       }
     },
-  }), [topicId, history, loading, onNoteSaved]);
+  }), [topicId, topic, history, loading, onNoteSaved, noteLoaded, savedNote]);
 
   useEffect(() => {
     const saveOnPageExit = () => {
-      if (!topicId || savingRef.current || !hasCompletedFollowUp(history) || savedHistoryRef.current === JSON.stringify(history)) return;
+      if (!topicId || (savingRef.current && !hybridGeneratingRef.current) || !hasCompletedFollowUp(history) || savedHistoryRef.current === JSON.stringify(history)) return;
       const body = JSON.stringify({ topicId, history });
       if (new Blob([body]).size > 60000) {
         console.error("Could not save the topic note during page exit: conversation is too large.");
@@ -224,6 +242,7 @@ const TutorPanel = forwardRef<TutorPanelHandle, {
               <details className="tutor-notice" ref={noticeRef}>
                 <summary>AI &amp; privacy</summary>
                 <p className="privacy-notice tutor-notice-content">Your topic, active conversation, quiz questions and answers are sent to Google Gemini. Quiz plans, questions, answer keys, results, feedback and missed concepts are saved. A generated topic note is saved and sent back to Gemini when you return. Names of recently studied topics may also be sent to check their relevance. Don&apos;t include sensitive or confidential information. AI responses and grading can be inaccurate or outdated; verify important details with reliable sources.</p>
+                {isHybridConfigured() && <p className="privacy-notice tutor-notice-content">When you leave, the topic note may be generated on this device or sent to Google&apos;s cloud Gemini. If hybrid generation fails, or the browser closes, LearnAI uses server-based Gemini.</p>}
               </details>
               <button type="button" className="link-button" onClick={onClose} aria-label="Close tutor">
                 ✕

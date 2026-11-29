@@ -1,12 +1,14 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TopicsList from "./topics-list";
+import { generateHybridPlan, isHybridConfigured } from "../lib/firebase-hybrid";
 
 vi.mock("./tutor-panel", () => ({
   default: ({ topic }: { topic: string | null }) => <div>{topic && `Tutor: ${topic}`}</div>,
 }));
 vi.mock("./auth-button", () => ({ default: () => null }));
+vi.mock("../lib/firebase-hybrid", () => ({ isHybridConfigured: vi.fn(), generateHybridPlan: vi.fn() }));
 
 const category = { id: "1", name: "Photography", topics: [{ id: "topic-1", title: "Lighting", hasNote: false, level: "Beginner", completed: false }] };
 const area = { id: "area-1", name: "Photography", categories: [category] };
@@ -15,6 +17,10 @@ const ok = (data: unknown) => ({ ok: true, json: async () => data });
 const failed = (error: string) => ({ ok: false, json: async () => ({ error }) });
 
 afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(isHybridConfigured).mockReturnValue(false);
+});
 
 describe("learning plan", () => {
   it("uses category suggestions and falls back when missing or already added", async () => {
@@ -55,6 +61,40 @@ describe("learning plan", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ goal: "Photography" });
     fireEvent.click(screen.getByRole("button", { name: /^Lighting/ }));
     expect(screen.getByText("Tutor: Lighting")).toBeInTheDocument();
+  });
+
+  it("uses a hybrid plan and displays its source", async () => {
+    vi.mocked(isHybridConfigured).mockReturnValue(true);
+    const draft = { categories: [
+      { name: "One", topics: ["A", "B"] },
+      { name: "Two", topics: ["C", "D"] },
+      { name: "Three", topics: ["E", "F"] },
+    ] };
+    vi.mocked(generateHybridPlan).mockResolvedValue({ plan: draft, source: "ON_DEVICE" });
+    const fetchMock = vi.fn().mockResolvedValueOnce(ok({ activeAreaId: null, areas: [] }))
+      .mockResolvedValueOnce(ok({ ok: true })).mockResolvedValueOnce(ok(plan));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<TopicsList />);
+    fireEvent.change(await screen.findByLabelText("Your industry or learning goal"), { target: { value: "Music" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create my learning plan" }));
+    expect(await screen.findByText(/Learning plan created · On-device/)).toBeVisible();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ goal: "Music", draft });
+  });
+
+  it("uses server generation when hybrid plan generation fails", async () => {
+    vi.mocked(isHybridConfigured).mockReturnValue(true);
+    vi.mocked(generateHybridPlan).mockRejectedValue(new Error("invalid output"));
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const fetchMock = vi.fn().mockResolvedValueOnce(ok({ activeAreaId: null, areas: [] }))
+        .mockResolvedValueOnce(ok({ ok: true })).mockResolvedValueOnce(ok(plan));
+      vi.stubGlobal("fetch", fetchMock);
+      render(<TopicsList />);
+      fireEvent.change(await screen.findByLabelText("Your industry or learning goal"), { target: { value: "Music" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create my learning plan" }));
+      expect(await screen.findByText(/Learning plan created · Cloud \(server\)/)).toBeVisible();
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ goal: "Music" });
+    } finally { warning.mockRestore(); }
   });
 
   it("shows a generation failure and retains the goal for retry", async () => {

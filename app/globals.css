@@ -445,6 +445,14 @@ h3 {
   line-height: 1;
 }
 
+.status-toast {
+  border-color: var(--border);
+}
+
+.status-toast .error-toast-icon {
+  background: #386e50;
+}
+
 .error-toast-content {
   flex: 1;
   min-width: 0;

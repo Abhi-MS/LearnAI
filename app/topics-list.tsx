@@ -4,15 +4,20 @@ import React, { useEffect, useRef, useState } from "react";
 import TutorPanel, { type TutorPanelHandle } from "./tutor-panel";
 import AuthButton from "./auth-button";
 import TopicNotesPreview from "./topic-notes-preview";
-import ErrorToast from "./error-toast";
+import ErrorToast, { StatusToast } from "./error-toast";
 import { LEVELS, type Level } from "../lib/levels";
 import { MAX_CATEGORY_LENGTH, MAX_LEARNING_GOAL_LENGTH, MAX_TOPIC_LENGTH } from "../lib/topic-limits";
+import { generateHybridPlan, isHybridConfigured, type HybridSource } from "../lib/firebase-hybrid";
 
 type Topic = { id: string; title: string; hasNote: boolean; level: Level; completed: boolean };
 type Category = { id: string; name: string; suggestedTopic?: string | null; topics: Topic[] };
 type Area = { id: string; name: string; categories: Category[] };
 type Plan = { activeAreaId: string | null; areas: Area[] };
 type SelectedTopic = Topic & { categoryId: string };
+
+function sourceLabel(source: HybridSource | "SERVER") {
+  return source === "ON_DEVICE" ? "On-device (Gemini Nano)" : source === "IN_CLOUD" ? "Cloud (Firebase)" : "Cloud (server)";
+}
 
 async function readResponse(response: Response) {
   const data = await response.json();
@@ -26,6 +31,7 @@ export default function TopicsList() {
   const [goal, setGoal] = useState("");
   const [generating, setGenerating] = useState(false);
   const [onboardingError, setOnboardingError] = useState("");
+  const [generationNotice, setGenerationNotice] = useState<{ message: string; id: number } | null>(null);
   const [addingArea, setAddingArea] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState("");
@@ -43,8 +49,14 @@ export default function TopicsList() {
   const tutorRef = useRef<TutorPanelHandle>(null);
   const leavingRef = useRef(false);
   const pendingLeaveRef = useRef<(() => void) | null>(null);
+  const noticeIdRef = useRef(0);
 
-  function markTopicHasNote(topicId: string) {
+  function showGenerationNotice(message: string) {
+    setGenerationNotice({ message, id: ++noticeIdRef.current });
+  }
+
+  function markTopicHasNote(topicId: string, source?: HybridSource | "SERVER") {
+    if (source) showGenerationNotice(`Topic note saved · ${sourceLabel(source)}`);
     setPlan((current) => current && {
       ...current,
       areas: current.areas.map((area) => ({
@@ -118,10 +130,21 @@ export default function TopicsList() {
     setGenerating(true);
     setOnboardingError("");
     try {
+      let draft: Awaited<ReturnType<typeof generateHybridPlan>>["plan"] | undefined;
+      let source: HybridSource | "SERVER" = "SERVER";
+      if (isHybridConfigured()) {
+        try {
+          const result = await generateHybridPlan(goal.trim());
+          draft = result.plan;
+          source = result.source;
+        } catch {
+          console.warn("Hybrid plan generation failed; using server generation.");
+        }
+      }
       const response = await fetch("/api/learning", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ goal }),
+        body: JSON.stringify({ goal, ...(draft ? { draft } : {}) }),
       });
       await readResponse(response);
       await loadPlan();
@@ -133,6 +156,7 @@ export default function TopicsList() {
       setTitle("");
       setNewCategory("");
       setSuccess("");
+      showGenerationNotice(`Learning plan created · ${sourceLabel(source)}`);
     } catch (error) {
       setOnboardingError(error instanceof Error ? error.message : "Could not create your learning plan.");
     } finally {
@@ -237,6 +261,7 @@ export default function TopicsList() {
     topic.title.trim().toLowerCase() === suggestedTopic.trim().toLowerCase(),
   ) ? `e.g. ${suggestedTopic}` : "Enter a topic you want to explore";
   const navigation = (
+    <>
     <div className="topbar">
       {plan && activeArea && (
         <div className="exploration-control">
@@ -272,6 +297,8 @@ export default function TopicsList() {
       )}
       <AuthButton onLeaveRequest={(action) => { void requestLeave(action); }} />
     </div>
+    {generationNotice && <StatusToast key={generationNotice.id} message={generationNotice.message} />}
+    </>
   );
 
   if (loadError) {
@@ -291,6 +318,7 @@ export default function TopicsList() {
         <form className="custom-topic-form onboarding-form" onSubmit={generatePlan}>
           <label htmlFor="learning-goal">Your industry or learning goal</label>
           <input id="learning-goal" placeholder="e.g. photography, healthcare, or personal finance" value={goal} onChange={(event) => setGoal(event.target.value)} maxLength={MAX_LEARNING_GOAL_LENGTH} disabled={generating} required />
+          {isHybridConfigured() && <p className="privacy-notice">Your plan may be generated on this device or sent to Google&apos;s cloud Gemini. If hybrid generation fails, LearnAI uses its server-based Gemini service.</p>}
           {onboardingError && <ErrorToast message={onboardingError} />}
           <button type="submit" className="primary" disabled={generating}>{generating ? "Creating your learning plan..." : "Create my learning plan"}</button>
           {activeArea && <button type="button" className="chip-button" disabled={generating} onClick={() => { setAddingArea(false); setOnboardingError(""); setGoal(""); }}>Cancel</button>}

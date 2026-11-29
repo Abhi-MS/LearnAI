@@ -3,13 +3,14 @@ import * as Sentry from '@sentry/nextjs';
 import { z } from 'zod';
 import { getPool } from '../../../../lib/db';
 import { createSupabaseServerClient } from '../../../../lib/supabase-server';
-import { MAX_SUMMARY_HISTORY_LENGTH, summarizeTopic, TutorLimitError } from '../../../../lib/tutor';
+import { consumeTutorRequest, MAX_SUMMARY_HISTORY_LENGTH, summarizeTopic, TutorLimitError } from '../../../../lib/tutor';
 import { tutorHistorySchema } from '../../../../lib/types/socratic';
-import { savedTopicNoteSchema } from '../../../../lib/types/topic-note';
+import { savedTopicNoteSchema, topicNoteSchema } from '../../../../lib/types/topic-note';
 
 const requestSchema = z.object({
   topicId: z.uuid(),
   history: tutorHistorySchema,
+  draft: z.object({ note: topicNoteSchema, revision: z.number().int().positive().nullable() }).strict().optional(),
 }).strict();
 
 type TopicRow = {
@@ -58,7 +59,7 @@ export async function POST(request: Request) {
   if (!parsed.success || JSON.stringify(parsed.data.history).length > MAX_SUMMARY_HISTORY_LENGTH) {
     return NextResponse.json({ error: 'Invalid conversation history.' }, { status: 400 });
   }
-  const { topicId, history } = parsed.data;
+  const { topicId, history, draft } = parsed.data;
   const hasCompletedFollowUp = history.some((item, index) =>
     item.role === 'tutor' && history.slice(0, index).some((earlier) => earlier.role === 'user'),
   );
@@ -68,8 +69,12 @@ export async function POST(request: Request) {
     const row = await findTopic(user.id, topicId);
     if (!row) return NextResponse.json({ error: 'Topic not found.' }, { status: 404 });
     const saved = readNote(row);
+    if (draft && draft.revision !== (saved?.revision ?? null)) {
+      return NextResponse.json({ error: 'The topic or its note changed. Please try saving again.' }, { status: 409 });
+    }
+    if (draft) consumeTutorRequest(user.id);
     const previousNote = saved && { note: saved.note, depth: saved.depth, nextStep: saved.nextStep };
-    const summary = await summarizeTopic({ userId: user.id, topic: row.title, history, previousNote });
+    const summary = draft?.note ?? await summarizeTopic({ userId: user.id, topic: row.title, history, previousNote });
     const written = await getPool().query<{ revision: number }>(
       `INSERT INTO topic_notes (user_id, topic_id, note, depth, next_step)
        SELECT user_id, id, $3, $4, $5 FROM custom_topics WHERE user_id = $1 AND id = $2

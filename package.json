@@ -18,6 +18,7 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.118.0",
     "@vercel/analytics": "^2.0.1",
+    "firebase": "12.19.0",
     "next": "^15.5.28",
     "pg": "^8.23.1",
     "react": "^19.3.1",
@@ -27,7 +28,9 @@
     "zod": "^4.6.7"
   },
   "overrides": {
-    "postcss": "^8.5.32"
+    "postcss": "^8.5.32",
+    "@firebase/app": "0.16.2",
+    "@firebase/app-compat": "0.5.18"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.0",
