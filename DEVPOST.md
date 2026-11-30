@@ -10,11 +10,11 @@ The existing server-side Gemini pipeline powers conversational tutoring, quiz as
 
 ## What I built during the submission period (since Nov 11, 2026)
 
-The first-parent Git history records contextual Socratic tutoring and diagram retrieval (`cc276bb`, `1141dce`), rolling notes and resume context (`4e7bee6`), validated assessments and evidence-based progress (`a988ad5`), guest login (`d70d781`), guest lifecycle improvements (`5b96bbd`), and retry/error feedback improvements (`3fba23b`). Hybrid plan and note generation, App Check, and inference-source status are the new changes on the hackathon branch. Commit and deploy those changes before submitting; their commit date is not yet established.
+The first-parent Git history records diagram retrieval and context-aware topic recall (`1141dce`), rolling notes and resume context (`4e7bee6`), validated assessments and evidence-based progress (`a988ad5`), guest login (`d70d781`), guest lifecycle improvements (`5b96bbd`), and retry/error feedback improvements (`3fba23b`). Hybrid plan and note generation, App Check, and inference-source status were committed on the hackathon branch (`f3a047d`).
 
 ## Existing-app disclosure
 
-Before November 11, LearnAI already helped users explore a subject with an AI tutor, generate personalized starter categories and topics, add their own topics, and maintain separate explorations. The hackathon work extends that existing learning companion; it did not create the original app from scratch.
+The existing app already included contextual Socratic tutoring (`cc276bb`) and helped users explore a subject, generate personalized starter categories and topics, add their own topics, and maintain separate explorations. The hackathon work extends that existing learning companion; it did not create the original app from scratch.
 
 ## Three-minute demo video script
 
@@ -25,4 +25,4 @@ Before November 11, LearnAI already helped users explore a subject with an AI tu
 - **2:00–2:35 — Accuracy-critical path:** Open the optional quiz and explain that server-side Gemini grading is independently validated before progress changes; hybrid generation never grades the quiz.
 - **2:35–3:00 — Wrap-up:** Recap the existing app and the submission-period additions, the on-device/cloud split, and the benefit of a consistent experience across supported devices.
 
-Demo: https://learn-ai-silk.vercel.app/ (hybrid feature available only after deployment and Firebase setup). Setup and test instructions are in [README.md](README.md).
+Demo: https://learn-ai-silk.vercel.app/. Setup and test instructions are in [README.md](README.md).
