@@ -93,9 +93,16 @@ CI runs lint and tests on pushes to `main`/`master` and on pull requests.
 
 ## BuildHybridAI 2026
 
-When configured, LearnAI uses Firebase AI Logic in the browser to create learning plans and rolling topic notes using single-turn structured requests. It prefers Gemini Nano on-device and falls back to cloud Gemini when the device model is unavailable or still downloading. After a successful save, a status reports **On-device (Gemini Nano)**, **Cloud (Firebase)**, or **Cloud (server)**. The server validates generated plans and notes before saving them; concurrent note edits are protected by a revision check.
+When configured, LearnAI uses Firebase AI Logic in the browser for single-turn structured requests:
 
-If hybrid generation fails, produces invalid output, or a note's context exceeds the 8,000-byte hybrid prompt limit, LearnAI uses its existing server-side Gemini generation. Browser page-exit saves also use the server. Your learning goal or conversation and existing note may therefore be sent to Google in the cloud. Notes are saved to your account regardless of where they were generated. Tutor chat and validated quiz grading remain on the server; hybrid output does not grade quizzes or determine progress. Like other AI output, plans and notes can be inaccurate.
+| Feature | Generation path |
+| --- | --- |
+| Learning plans and rolling topic notes | Hybrid: prefers Gemini Nano on-device, then Firebase cloud Gemini when the device model is unavailable or still downloading. LearnAI's server provides an additional fallback. |
+| Tutor conversation and quiz grading | Server-side Gemini; not on-device hybrid generation. |
+
+After a successful plan or note save, a status reports **On-device (Gemini Nano)**, **Cloud (Firebase)**, or **Cloud (server)**. The server validates generated plans and notes before saving them; concurrent note edits are protected by a revision check.
+
+If hybrid generation fails, produces invalid output, or its prompt exceeds the 8,000-byte limit, LearnAI uses its existing server-side Gemini generation. Browser page-exit saves also use the server. Your learning goal or conversation and existing note may therefore be sent to Google in the cloud. Notes are saved to your account regardless of where they were generated. Hybrid output does not grade quizzes or determine progress. Like other AI output, plans and notes can be inaccurate.
 
 ### Firebase and App Check setup
 
@@ -110,6 +117,10 @@ If hybrid generation fails, produces invalid output, or a note's context exceeds
 The live demo is [learn-ai-silk.vercel.app](https://learn-ai-silk.vercel.app/). Continue as a guest and create an exploration; check the generation status. Open a topic, ask a follow-up, and close the tutor to save its note and see the note's generation status. Reopen the topic and expand **Topic notes** to read the saved note.
 
 For on-device inference, use Chrome Desktop 139 or newer on a supported device, enable `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`, and restart Chrome. The first request may download the model and use the cloud while it downloads; subsequent requests can show **On-device (Gemini Nano)** once the model is available. Another browser or unsupported device can show **Cloud (Firebase)**, provided App Check and the cloud service are configured, or **Cloud (server)** if hybrid generation fails. These paths depend on browser, hardware, network, quota, and attestation availability; neither is guaranteed. To inspect the existing validated grading path, take the optional quiz in the tutor.
+
+Chrome's current requirements include at least 22 GB free on the volume containing the Chrome profile and either a GPU with more than 4 GB of VRAM or a CPU with at least 16 GB of RAM and 4 cores. The initial model download also requires an unmetered connection. See [Chrome's hardware requirements](https://developer.chrome.com/docs/ai/get-started#required-hardware) for supported operating systems and current details.
+
+To check model availability, open DevTools on the app page and run `await LanguageModel.availability()` in the console. Chrome reports `available`, `downloadable`, `downloading`, or `unavailable`; see its [model download and troubleshooting guide](https://developer.chrome.com/docs/ai/get-started#model-download) for next steps. If `LanguageModel` is not defined, check Chrome's version and flag. [Web AI Studio](https://web-ai.studio/extension) is an optional diagnostic extension, not a requirement to use LearnAI.
 
 Run `npm run lint`, `npx tsc --noEmit`, and `npm run test -- --run` locally. See [DEVPOST.md](DEVPOST.md) for the submission-period summary and demo script.
 
