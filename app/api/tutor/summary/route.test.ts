@@ -89,6 +89,19 @@ describe('/api/tutor/summary', () => {
     expect(query.mock.calls[1][1]).toEqual(['user-1', topicId, note.note, note.depth, note.nextStep, null]);
   });
 
+  it('validates hybrid notes and rejects stale revisions before writing', async () => {
+    const { POST } = await import('./route');
+    expect((await POST(post({ topicId, history, draft: { note: { ...note, depth: 'expert' }, revision: 3 } }))).status).toBe(400);
+    query.mockResolvedValueOnce({ rows: [existing] });
+    expect((await POST(post({ topicId, history, draft: { note, revision: 2 } }))).status).toBe(409);
+    expect(query).toHaveBeenCalledTimes(1);
+    query.mockReset().mockResolvedValueOnce({ rows: [existing] }).mockResolvedValueOnce({ rows: [{ revision: 4 }] });
+    const response = await POST(post({ topicId, history, draft: { note, revision: 3 } }));
+    expect(await response.json()).toEqual({ note: { ...note, revision: 4 } });
+    expect(generateContent).not.toHaveBeenCalled();
+    expect(query.mock.calls[1][1]).toEqual(['user-1', topicId, note.note, note.depth, note.nextStep, 3]);
+  });
+
   it('can save a final reply even when the conversation has grown beyond the tutor request limit', async () => {
     query.mockResolvedValueOnce({ rows: [existing] }).mockResolvedValueOnce({ rows: [{ revision: 4 }] });
     const longHistory: TutorHistory = [

@@ -1,10 +1,12 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TopicsList from "./topics-list";
+import { generateHybridNote, isHybridConfigured } from "../lib/firebase-hybrid";
 
 vi.mock("./auth-button", () => ({ default: () => null }));
 vi.mock("./quiz-panel", () => ({ default: () => null }));
+vi.mock("../lib/firebase-hybrid", () => ({ isHybridConfigured: vi.fn(), generateHybridPlan: vi.fn(), generateHybridNote: vi.fn() }));
 
 const firstId = "c0a80101-0000-4000-8000-000000000001";
 const secondId = "c0a80101-0000-4000-8000-000000000002";
@@ -22,6 +24,10 @@ const note = { note: "Evaporation changes water into vapor.", depth: "developing
 const ok = (data: unknown) => ({ ok: true, json: async () => data });
 
 afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(isHybridConfigured).mockReturnValue(false);
+});
 
 async function openAndStudy() {
   fireEvent.click(await screen.findByRole("button", { name: /^Water/ }));
@@ -188,6 +194,7 @@ it("adds a note icon after the first successful save without reloading the plan"
     if (url === "/api/tutor") return Promise.resolve(ok({ payload }));
     throw new Error(`Unexpected request: ${url}`);
   });
+
   vi.stubGlobal("fetch", fetchMock);
   render(<TopicsList />);
   fireEvent.click(await screen.findByRole("button", { name: /^Water/ }));
@@ -199,4 +206,61 @@ it("adds a note icon after the first successful save without reloading the plan"
   fireEvent.click(screen.getByRole("button", { name: "Close tutor" }));
   expect(await screen.findByRole("button", { name: "Notes for Water" })).toBeInTheDocument();
   expect(fetchMock.mock.calls.filter(([url]) => url === "/api/learning")).toHaveLength(1);
+});
+
+it("saves a hybrid note with its previous revision and shows the source", async () => {
+    vi.mocked(isHybridConfigured).mockReturnValue(true);
+    const generated = { note: "Updated note", depth: "developing" as const, nextStep: "Try clouds" };
+    vi.mocked(generateHybridNote).mockResolvedValue({ note: generated, source: "ON_DEVICE" });
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/learning") return Promise.resolve(ok(plan));
+      if (url.startsWith("/api/tutor/summary?")) return Promise.resolve(ok({ note }));
+      if (url === "/api/tutor/summary" && init?.method === "POST") return Promise.resolve(ok({ note: { ...generated, revision: 2 } }));
+      if (url === "/api/tutor") return Promise.resolve(ok({ payload }));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<TopicsList />);
+    await openAndStudy();
+    fireEvent.click(screen.getByRole("button", { name: "Close tutor" }));
+    expect(await screen.findByText(/Topic note saved · On-device/)).toBeVisible();
+    const saved = fetchMock.mock.calls.find(([url]) => url === "/api/tutor/summary");
+    expect(JSON.parse(String(saved?.[1]?.body)).draft).toEqual({ note: generated, revision: 1 });
+});
+
+it("uses the server note path when hybrid generation fails", async () => {
+    vi.mocked(isHybridConfigured).mockReturnValue(true);
+    vi.mocked(generateHybridNote).mockRejectedValue(new Error("invalid output"));
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/learning") return Promise.resolve(ok(plan));
+      if (url.startsWith("/api/tutor/summary?")) return Promise.resolve(ok({ note }));
+      if (url === "/api/tutor/summary" && init?.method === "POST") return Promise.resolve(ok({ note: { ...note, revision: 2 } }));
+      if (url === "/api/tutor") return Promise.resolve(ok({ payload }));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    try {
+      vi.stubGlobal("fetch", fetchMock);
+      render(<TopicsList />);
+      await openAndStudy();
+      fireEvent.click(screen.getByRole("button", { name: "Close tutor" }));
+      expect(await screen.findByText(/Topic note saved · Cloud \(server\)/)).toBeVisible();
+      const saved = fetchMock.mock.calls.find(([url]) => url === "/api/tutor/summary");
+      expect(JSON.parse(String(saved?.[1]?.body)).draft).toBeUndefined();
+    } finally { warning.mockRestore(); }
+});
+
+it("sends a server keepalive save if the browser exits during hybrid generation", async () => {
+  vi.mocked(isHybridConfigured).mockReturnValue(true);
+  vi.mocked(generateHybridNote).mockReturnValue(new Promise(() => {}));
+  const fetchMock = installFetch();
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    render(<TopicsList />);
+    await openAndStudy();
+    fireEvent.click(screen.getByRole("button", { name: "Close tutor" }));
+    fireEvent(window, new Event("pagehide"));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/tutor/summary" && init?.keepalive)).toBe(true));
+  } finally { consoleError.mockRestore(); }
 });

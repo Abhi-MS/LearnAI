@@ -14,11 +14,11 @@ LearnAI is built around a simple idea: **learning should follow your curiosity, 
 
 There are no required lesson lengths or streaks. And a good-sounding conversation is not treated as proof that you learned something: progress comes from validated quiz results.
 
-**[Try the live demo](https://learn-ai-silk.vercel.app/)** — sign in with Google, or continue as a guest once the guest-access update is deployed and configured.
+**[Try the live demo](https://learn-ai-silk.vercel.app/)** — sign in with Google, or continue as a guest.
 
 ![LearnAI learning plan, tutor conversation, and quiz panel in the library-inspired theme](demo-library.png)
 
-The screenshot shows the updated theme; the live demo may look different until it is deployed.
+The screenshot shows the library-inspired theme used by the live demo.
 
 <details>
 <summary>Earlier demo screenshots</summary>
@@ -33,7 +33,7 @@ The screenshot shows the updated theme; the live demo may look different until i
 
 1. **Choose your direction.** Describe an industry, skill, or subject. LearnAI creates a starting plan, and you can change it, add topics, or keep separate explorations.
 2. **Follow the question.** Open a topic for an explanation, then ask what you actually want to know. The tutor uses examples and analogies, draws a diagram when it helps, and invites you to keep exploring.
-3. **Pick up where you left off.** When you finish, LearnAI can save a short topic note with the key ideas and a suggested next step—not your full conversation.
+3. **Pick up where you left off.** After a completed follow-up exchange, LearnAI can save a short topic note with the key ideas and a suggested next step when you leave the topic—not your full conversation.
 4. **Check what stuck.** Take an optional five-question quiz. Two independent grading checks validate the result; a passing score moves your topic forward.
 
 ## What makes it different
@@ -91,9 +91,31 @@ npm run build
 
 CI runs lint and tests on pushes to `main`/`master` and on pull requests.
 
+## BuildHybridAI 2026
+
+When configured, LearnAI uses Firebase AI Logic in the browser to create learning plans and rolling topic notes using single-turn structured requests. It prefers Gemini Nano on-device and falls back to cloud Gemini when the device model is unavailable or still downloading. After a successful save, a status reports **On-device (Gemini Nano)**, **Cloud (Firebase)**, or **Cloud (server)**. The server validates generated plans and notes before saving them; concurrent note edits are protected by a revision check.
+
+If hybrid generation fails, produces invalid output, or a note's context exceeds the 8,000-byte hybrid prompt limit, LearnAI uses its existing server-side Gemini generation. Browser page-exit saves also use the server. Your learning goal or conversation and existing note may therefore be sent to Google in the cloud. Notes are saved to your account regardless of where they were generated. Tutor chat and validated quiz grading remain on the server; hybrid output does not grade quizzes or determine progress. Like other AI output, plans and notes can be inaccurate.
+
+### Firebase and App Check setup
+
+1. In Firebase, create or select a project, register a web app, and complete **AI Services > AI Logic** setup with the Gemini Developer API. Confirm the required APIs are enabled and App Check is enforced for Firebase AI Logic.
+2. In Google Cloud reCAPTCHA Enterprise, create a **score-based web key** for your deployed Vercel hostname(s); do not add `localhost` to a production key. Register the Firebase web app with this key under **App Check > Apps** using the reCAPTCHA Enterprise provider.
+3. Set `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`, and `NEXT_PUBLIC_FIREBASE_APPCHECK_SITE_KEY` from the web app configuration and reCAPTCHA key in `.env.local` and in Vercel. These are public client identifiers, not the server `GEMINI_API_KEY` or an App Check debug token. Missing values cause generation to fall back to the server.
+4. For local development only, run `npm run dev`, create a learning plan or save a topic note, and register the App Check debug token printed in the browser console under **App Check > Apps > Manage debug tokens**. The first request may fall back to server generation before registration. Keep the token private and never commit it. The debug provider is enabled only on `localhost` in development builds; deployed builds use reCAPTCHA Enterprise.
+5. Redeploy after setting Vercel environment variables. Review App Check metrics and quotas; enforcement can block clients that cannot pass attestation.
+
+### Judge walkthrough
+
+The live demo is [learn-ai-silk.vercel.app](https://learn-ai-silk.vercel.app/). Continue as a guest and create an exploration; check the generation status. Open a topic, ask a follow-up, and close the tutor to save its note and see the note's generation status. Reopen the topic and expand **Topic notes** to read the saved note.
+
+For on-device inference, use Chrome Desktop 139 or newer on a supported device, enable `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`, and restart Chrome. The first request may download the model and use the cloud while it downloads; subsequent requests can show **On-device (Gemini Nano)** once the model is available. Another browser or unsupported device can show **Cloud (Firebase)**, provided App Check and the cloud service are configured, or **Cloud (server)** if hybrid generation fails. These paths depend on browser, hardware, network, quota, and attestation availability; neither is guaranteed. To inspect the existing validated grading path, take the optional quiz in the tutor.
+
+Run `npm run lint`, `npx tsc --noEmit`, and `npm run test -- --run` locally. See [DEVPOST.md](DEVPOST.md) for the submission-period summary and demo script.
+
 ## Privacy and AI limitations
 
-LearnAI sends learning goals, topic names, active tutor context, quiz content, and topic notes to Google Gemini to generate plans, explanations, summaries, and assessments. For some recall checkpoints, it may also send up to 50 recently studied topic names. Supabase stores your account's learning plan, topic progress, quiz plans and results, concept gaps, and one rolling note per topic. Full tutor conversations are not retained as chat history; submitted quiz answers are not stored as answers, though scores and feedback are.
+LearnAI may send learning goals, topic names, active tutor context, quiz content, and topic notes to Google Gemini in the cloud to generate plans, explanations, summaries, and assessments. For some recall checkpoints, it may also send up to 50 recently studied topic names. Supabase stores your account's learning plan, topic progress, quiz plans and results, concept gaps, and one rolling note per topic. Full tutor conversations are not retained as chat history; submitted quiz answers are not stored as answers, though scores and feedback are.
 
 Guest access creates a Supabase anonymous user and uses Cloudflare Turnstile for bot protection. Guest access is tied to the browser session: signing out deletes the guest account and its progress, while clearing browser data or switching devices prevents recovery. Inactive guest accounts are eligible for scheduled deletion after 30 days. Use **Keep progress** to link a Google account before losing the session; a Google account already used with LearnAI cannot be linked or merged. Review Cloudflare's data-handling terms as well.
 

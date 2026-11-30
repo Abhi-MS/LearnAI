@@ -7,6 +7,7 @@ import { generateLearningCategories } from '../../../lib/learning-generation';
 import { MAX_LEARNING_GOAL_LENGTH } from '../../../lib/topic-limits';
 import { createDailyLimiter, createKeyedDailyLimiter } from '../../../lib/limiter';
 import { createSupabaseServerClient } from '../../../lib/supabase-server';
+import { generatedPlanSchema } from '../../../lib/types/learning-plan';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,13 +61,15 @@ export async function POST(request: Request) {
     if (!goal.success) {
       return NextResponse.json({ error: `Enter a learning goal of up to ${MAX_LEARNING_GOAL_LENGTH} characters.` }, { status: 400 });
     }
+    const draft = body?.draft === undefined ? undefined : generatedPlanSchema.safeParse(body.draft);
+    if (draft && !draft.success) return NextResponse.json({ error: 'Invalid learning plan.' }, { status: 400 });
     const existing = await getPool().query('SELECT 1 FROM learning_areas WHERE user_id = $1 AND lower(btrim(name)) = lower(btrim($2))', [user.id, goal.data]);
     if (existing.rows.length) return NextResponse.json({ error: 'You already have an exploration with that name.' }, { status: 409 });
     if (!consumeUser(user.id) || !consumeGlobal()) {
       return NextResponse.json({ error: 'Plan generation limit reached. Please try again tomorrow.' }, { status: 429 });
     }
 
-    const categories = await generateLearningCategories(goal.data);
+    const categories = draft?.data.categories ?? await generateLearningCategories(goal.data);
     const created = await withUserLearningTransaction(user.id, async (client) => {
       const area = await client.query<{ id: string }>(
         `INSERT INTO learning_areas (user_id, name) VALUES ($1, $2)

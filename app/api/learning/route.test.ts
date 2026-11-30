@@ -73,6 +73,24 @@ describe('/api/learning', () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
+  it('validates client-generated plans on the server before saving them', async () => {
+    const categories = [
+      { name: 'A', topics: ['A1', 'A2'] },
+      { name: 'B', topics: ['B1', 'B2'] },
+      { name: 'C', topics: ['C1', 'C2'] },
+    ];
+    const postDraft = (draft: unknown) => new Request('http://localhost/api/learning', {
+      method: 'POST', body: JSON.stringify({ goal: 'Music', draft }),
+    });
+    expect((await POST(postDraft({ categories: [] }))).status).toBe(400);
+    query.mockResolvedValue({ rows: [] });
+    clientQuery.mockResolvedValue({ rows: [{ id: 'area-1' }] });
+    ensureCategory.mockImplementation(async (_client, _id, _areaId, name) => ({ id: name, name }));
+    expect((await POST(postDraft({ categories }))).status).toBe(201);
+    expect(generate).not.toHaveBeenCalled();
+    expect(ensureCategory).toHaveBeenCalledTimes(3);
+  });
+
   it('returns a retryable error when generation fails', async () => {
     query.mockResolvedValue({ rows: [] });
     generate.mockRejectedValue(new Error('model failure'));
